@@ -1,6 +1,6 @@
 /* sync.js — sign-in screen + cloud sync (Firebase). Loaded after script.js. */
 (function () {
-  const ALLOWED = ['bedionespaulreignier@gmail.com', 'jasvidal349@gmail.com'];   // the only two accounts this app accepts
+  const ALLOWED = ['bedionespaulreignier@gmail.com', 'jasvidal349@gmail.com', 'justxena.official@gmail.com'];   // the only two accounts this app accepts
   const SHARED = false;   // false: each account has its own plan · true: both accounts share ONE plan
 
   const $ = (s) => document.querySelector(s);
