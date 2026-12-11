@@ -5,9 +5,11 @@
 
   const $ = (s) => document.querySelector(s);
   const form = $('#loginForm');
-  const msg = (t, err) => { const m = $('#loginMsg'); m.textContent = t || ''; m.classList.toggle('err', !!err); };
+  let msgEn = '';   // the English text, so the check further down still works in other languages
+  const tx = (t) => (window.tr ? window.tr(t || '') : (t || ''));
+  const msg = (t, err) => { const m = $('#loginMsg'); msgEn = t || ''; m.textContent = tx(t); m.classList.toggle('err', !!err); };
   const busy = (b) => form.querySelectorAll('input,button').forEach((el) => (el.disabled = b));
-  const setSync = (t) => { $('#sync').textContent = t; };
+  const setSync = (t) => { $('#sync').textContent = tx(t); };
   const lock = (on) => document.body.classList.toggle('locked', on);
 
   $('#showPw').addEventListener('change', (e) => { $('#loginPw').type = e.target.checked ? 'text' : 'password'; });
@@ -88,7 +90,7 @@
     if (!user) {                                   // signed out (or never signed in)
       window.onSchedioSave = null; window.SchedioAuth = null; window.Schedio.stop(); ref = null;
       lock(true); busy(false); setSync('');
-      if ($('#loginMsg').textContent.startsWith('Checking')) msg('');
+      if (msgEn.startsWith('Checking')) msg('');
       return;
     }
     if (!ALLOWED.includes((user.email || '').toLowerCase())) {   // any other account is thrown straight back out
