@@ -15,11 +15,12 @@ const weekStart = () => { const d = new Date(); d.setDate(d.getDate() - ((d.getD
 const weekDates = () => Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + i); return iso(d); });
 const validDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !isNaN(new Date(s + 'T00:00'));
 const dayDiff = (d) => Math.round((new Date(d + 'T00:00') - new Date(today() + 'T00:00')) / 864e5);   // days from today
-const fmtDate = (d) => new Date(d + 'T00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const fmtDate = (d) => new Date(d + 'T00:00').toLocaleDateString(loc(), { month: 'short', day: 'numeric' });
 const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`);
 const money = (n) => (n < 0 ? '-' : '') + '₱' + Math.abs(n).toLocaleString('en-PH', { maximumFractionDigits: 2 });
 const mins = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
 const t12 = (t) => { const h = +t.slice(0, 2); return (h % 12 || 12) + t.slice(2) + (h < 12 ? ' AM' : ' PM'); };
+const hhmm = (m) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;   // minutes since midnight -> '13:30'
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
 const clean = (s, n = 80) => String(s ?? '').trim().slice(0, n);
 // Every user-typed string goes through esc() before it touches innerHTML (stops XSS).
@@ -34,7 +35,7 @@ function seed() {
   const cs = uid(), deck = uid();
   const task = (text, due, exam = '') => ({ id: uid(), text, done: false, due, exam });
   return {
-    name: 'Brobro', fullName: 'Paul Reignier Bediones', lang: 'English', mood: '',
+    name: 'Brobro', fullName: 'Paul Reignier Bediones', role: 'BSIT Student', lang: 'English', mood: '',
     dark: matchMedia('(prefers-color-scheme: dark)').matches,
     classes: [
       { id: uid(), name: 'IT 1203 Discrete Math', days: ['Mon', 'Wed', 'Fri'], start: '10:30', end: '12:00', room: '204' },
@@ -59,6 +60,8 @@ function hydrate(d) {   // turns saved or cloud data into a complete, up-to-date
     const s = { ...seed(), ...d };                       // missing keys fall back to defaults
     if (!Array.isArray(d.exams)) s.exams = d.exam && d.exam.name ? [{ id: uid(), name: d.exam.name, date: d.exam.date }] : [];  // v3 had one exam
     delete s.exam;
+    if (!['English', 'Tagalog', 'Hiligaynon'].includes(s.lang)) s.lang = 'English';
+    if (typeof s.role !== 'string') s.role = 'BSIT Student';
     s.tasks = (Array.isArray(s.tasks) ? s.tasks : []).map((t) => ({ due: '', exam: '', ...t }));  // v3 tasks had no due date
     if (!s.focus || typeof s.focus !== 'object') s.focus = {};
     if (!Array.isArray(d.decks)) {                       // v4 and older kept one flat list of cards: move them into a first subject
@@ -150,13 +153,57 @@ function timetable() {
       <span class="s">${esc(short(c.name))}</span><span class="l">${esc(c.name)}<br>${t12(c.start)}${c.room ? ' · Rm ' + esc(c.room) : ''}</span></div>`;
   };
   const hours = Array.from({ length: H1 - H0 + 1 }, (_, i) => H0 + i);
-  return `<div class="card full ttg"><div class="ttg-head"><span></span>${DAYS.map((d) => `<b>${d}</b>`).join('')}</div>
+  return `<div class="card full ttg tt-week"><div class="ttg-head"><span></span>${DAYS.map((d) => `<b>${d}</b>`).join('')}</div>
     <div class="ttg-body" style="height:${(H1 - H0) * PX}px"><div class="hrs">${hours.map((h) => `<span style="top:${(h - H0) * PX}px">${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}</span>`).join('')}</div>
     ${DAYS.map((d) => `<div class="ttg-col">${layout(all.filter((c) => c.day === d)).map(block).join('')}</div>`).join('')}</div></div>`;
 }
 
+/* ---------- Phone schedule: one day at a time, drawn to scale (1 hour = 72px) ---------- */
+let selDay = DAYS.includes(todayName()) ? todayName() : 'Mon';
+
+function dayView() {
+  const PX = 72, all = occ(), bad = conflicts().flat().map((c) => c.id + c.day);
+  const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes(), isToday = selDay === todayName();
+  const tabs = DAYS.map((d) => `<button class="dtab ${d === selDay ? 'on' : ''}" data-act="pickDay" data-id="${d}" aria-pressed="${d === selDay}"><b>${d}</b><span>${all.filter((c) => c.day === d).length || '–'}</span>${d === todayName() ? '<i class="tdot" aria-hidden="true"></i>' : ''}</button>`).join('');
+  const items = layout(all.filter((c) => c.day === selDay));
+  let body;
+  if (!items.length) body = empty('No classes on this day. Enjoy the free time.');
+  else {
+    const H0 = Math.min(8, ...items.map((c) => Math.floor(mins(c.start) / 60)));
+    const H1 = Math.max(17, ...items.map((c) => Math.ceil(mins(c.end) / 60)));
+    const hours = Array.from({ length: H1 - H0 + 1 }, (_, i) => H0 + i);
+    const block = (c) => {
+      const top = (mins(c.start) - H0 * 60) / 60 * PX, h = (mins(c.end) - mins(c.start)) / 60 * PX - 3;
+      const live = isToday && nowMin >= mins(c.start) && nowMin < mins(c.end);
+      return `<div class="dcls ${bad.includes(c.id + c.day) ? 'bad' : ''} ${h < 50 ? 'sm' : ''} ${c.cols > 1 ? 'narrow' : ''} ${live ? 'live' : ''}" style="top:${top}px;height:${h}px;left:calc(${c.lane * 100 / c.cols}% + 2px);width:calc(${100 / c.cols}% - 4px)">
+        <b>${esc(c.name)}</b><span>${t12(c.start)} – ${t12(c.end)}</span>${c.room && h >= 50 ? `<span>${tr('Room')} ${esc(c.room)}</span>` : ''}${live ? `<em>${tr('Now')}</em>` : ''}</div>`;
+    };
+    const first = Math.min(...items.map((c) => mins(c.start))), last = Math.max(...items.map((c) => mins(c.end)));
+    body = `<div class="row"><b>${items.length} ${items.length === 1 ? 'class' : 'classes'}</b><span class="muted">${t12(hhmm(first))} – ${t12(hhmm(last))}</span></div>
+      <div class="dt-body" data-h0="${H0}" data-px="${PX}" style="height:${(H1 - H0) * PX}px"><div class="dt-hrs">${hours.map((h) => `<span style="top:${(h - H0) * PX}px">${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}</span>`).join('')}</div>
+      <div class="dt-col">${items.map(block).join('')}${isToday && nowMin >= H0 * 60 && nowMin <= H1 * 60 ? `<div class="dnow" style="top:${(nowMin - H0 * 60) / 60 * PX}px"></div>` : ''}</div></div>`;
+  }
+  return `<div class="card full tt-day"><div class="dtabs">${tabs}</div>${body}</div>`;
+}
+setInterval(() => {   // keep the red "now" line moving without redrawing the page
+  const b = $('.dt-body'), n = $('.dnow'); if (!b || !n) return;
+  const d = new Date(); n.style.top = ((d.getHours() * 60 + d.getMinutes()) - b.dataset.h0 * 60) / 60 * b.dataset.px + 'px';
+}, 30000);
+
+const classFields = (c = {}) => `${field('Class name', `<input name="name" maxlength="60" value="${esc(c.name || '')}" required>`)}
+  <fieldset class="days"><legend class="muted">Days</legend>${DAYS.map((d) => `<label class="chk"><input type="checkbox" name="days" value="${d}" ${(c.days || []).includes(d) ? 'checked' : ''}> ${d}</label>`).join('')}</fieldset>
+  ${field('Start', `<input name="start" type="time" value="${esc(c.start || '')}" required>`)}${field('End', `<input name="end" type="time" value="${esc(c.end || '')}" required>`)}
+  ${field('Room', `<input name="room" maxlength="20" value="${esc(c.room || '')}">`)}`;
+
+const classRow = (c) => edit === c.id
+  ? `<form class="item" data-act="saveClass" style="margin:0">${classFields(c)}<button class="btn">Save</button><button type="button" class="btn ghost" data-act="cancelEdit">Cancel</button></form>`
+  : `<div class="item"><span>${esc(c.name)}<br><span class="muted">${c.days.map((d) => tr(d)).join(' · ')} · ${t12(c.start)}–${t12(c.end)}${c.room ? ' · ' + tr('Room') + ' ' + esc(c.room) : ''}</span></span>
+      <button class="chip" style="flex:none;padding:8px 12px" data-act="editClass" data-id="${c.id}" aria-label="Edit ${esc(c.name)}">Edit</button>
+      <button class="x" style="margin-left:0" data-act="delClass" data-id="${c.id}" aria-label="Delete ${esc(c.name)}">×</button></div>`;
+
 // The flashcard box is created once and kept, so React keeps its state when the page redraws.
 const fcNode = Object.assign(document.createElement('div'), { id: 'fc' });
+fcNode.setAttribute('data-notr', '');   // your own card text is never auto-translated
 const countdown = (d) => { const n = dayDiff(d); return n < 0 ? 'Passed' : n === 0 ? 'Today!' : `${n} ${n === 1 ? 'day' : 'days'} left`; };
 
 /* ---------- Flashcards + games (per subject) ---------- */
@@ -170,7 +217,7 @@ function quizHtml(cards) {
   if (cards.length < 2) return empty('Add at least 2 cards to this subject to play.');
   if (quiz && quiz.deck !== S.activeDeck) quiz = null;
   const best = S.best['quiz:' + S.activeDeck];
-  if (!quiz) return `<p class="muted" style="margin-bottom:10px">Pick the right answer. ${Math.min(10, cards.length)} questions.${best !== undefined ? ` Best: ${best}%` : ''}</p><button class="btn" data-act="quizStart">Start quiz</button>`;
+  if (!quiz) return `<p class="muted" style="margin-bottom:10px">Pick the right answer. ${Math.min(10, cards.length)} questions.${best !== undefined ? `<span> Best: ${best}%</span>` : ''}</p><button class="btn" data-act="quizStart">Start quiz</button>`;
   const n = quiz.order.length;
   if (quiz.i >= n) return `<p class="big">${quiz.score} / ${n}</p><p class="muted" style="margin-bottom:10px">${quiz.pct}%${quiz.newBest ? ' · New best!' : ''}</p><button class="btn" data-act="quizStart">Play again</button>`;
   const card = cards.find((c) => c.id === quiz.order[quiz.i]);
@@ -185,7 +232,7 @@ function matchHtml(cards) {
   if (cards.length < 2) return empty('Add at least 2 cards to this subject to play.');
   if (match && (match.deck !== S.activeDeck || !match.ids.every((id) => cards.some((c) => c.id === id)))) match = null;
   const best = S.best['match:' + S.activeDeck];
-  if (!match) return `<p class="muted" style="margin-bottom:10px">Connect each question to its answer (${Math.min(6, cards.length)} pairs).${best !== undefined ? ` Best: ${best} ${best === 1 ? 'mistake' : 'mistakes'}` : ''}</p><button class="btn" data-act="matchStart">Start matching</button>`;
+  if (!match) return `<p class="muted" style="margin-bottom:10px">Connect each question to its answer (${Math.min(6, cards.length)} pairs).${best !== undefined ? `<span> Best: ${best} ${best === 1 ? 'mistake' : 'mistakes'}</span>` : ''}</p><button class="btn" data-act="matchStart">Start matching</button>`;
   if (match.done.length === match.ids.length) return `<p class="big">${match.miss === 0 ? 'Perfect!' : 'Cleared!'}</p><p class="muted" style="margin-bottom:10px">${match.miss} ${match.miss === 1 ? 'mistake' : 'mistakes'}${match.newBest ? ' · New best!' : ''}</p><button class="btn" data-act="matchStart">Play again</button>`;
   const tile = (id, col) => {
     const c = cards.find((x) => x.id === id), key = col + ':' + id, isDone = match.done.includes(id);
@@ -231,11 +278,11 @@ const views = {
     const nextLine = !list.length ? 'No classes today' : next ? `Next: <b>${esc(next.name)}</b> · ${t12(next.start)}` : 'No more classes today';
     return {
       title: `Good ${hr < 12 ? 'Morning' : hr < 18 ? 'Afternoon' : 'Evening'}, ${S.name}`,
-      sub: new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }),
+      sub: new Date().toLocaleDateString(loc(), { weekday: 'long', month: 'short', day: 'numeric' }),
       html: `
         <a class="card tint" href="#schedule"><p class="muted">Today’s Schedule</p>
           <p class="big">${list.length} ${list.length === 1 ? 'class' : 'classes'}</p><p class="muted">${nextLine}</p>
-          ${list.map((c) => `<div class="item"><span><b>${esc(c.name)}</b><br><span class="muted">${t12(c.start)}–${t12(c.end)}${c.room ? ' · Room ' + esc(c.room) : ''}</span></span></div>`).join('')}</a>
+          ${list.map((c) => `<div class="item"><span><b>${esc(c.name)}</b><br><span class="muted">${t12(c.start)}–${t12(c.end)}${c.room ? ' · ' + tr('Room') + ' ' + esc(c.room) : ''}</span></span></div>`).join('')}</a>
         <div class="grid2">
           <a class="card" href="#study"><p class="muted">Study Plan</p><p class="big">${left} ${left === 1 ? 'task' : 'tasks'}</p></a>
           <a class="card" href="#personal"><p class="muted">Streak</p><p class="big">${S.streak} ${S.streak === 1 ? 'day' : 'days'}</p></a>
@@ -253,15 +300,11 @@ const views = {
     return {
       title: 'Schedule Maker', sub: 'Weekly Timetable',
       html: `
+        ${dayView()}
         ${timetable()}
-        ${conflicts().map(([a, b]) => `<div class="card warn full"><b>Conflict Warning</b><br>${esc(a.name)} overlaps with ${esc(b.name)} on ${a.day} ${t12(a.start)}–${t12(a.end)}</div>`).join('')}
-        <div class="card"><h2>All classes</h2>${S.classes.length ? S.classes.map((c) => `<div class="item"><span>${esc(c.name)}<br><span class="muted">${c.days.join(' · ')} · ${t12(c.start)}–${t12(c.end)}${c.room ? ' · Room ' + esc(c.room) : ''}</span></span>
-          <button class="x" data-act="delClass" data-id="${c.id}" aria-label="Delete ${esc(c.name)}">×</button></div>`).join('') : empty('No classes yet. Add your first one below.')}</div>
-        <form class="card" data-act="addClass"><h2 style="width:100%">+ Add Class</h2>
-          ${field('Class name', '<input name="name" maxlength="60" required>')}
-          <fieldset class="days"><legend class="muted">Days</legend>${DAYS.map((d) => `<label class="chk"><input type="checkbox" name="days" value="${d}"> ${d}</label>`).join('')}</fieldset>
-          ${field('Start', '<input name="start" type="time" required>')}${field('End', '<input name="end" type="time" required>')}
-          ${field('Room', '<input name="room" maxlength="20">')}<button class="btn">Add Class</button></form>`
+        ${conflicts().map(([a, b]) => `<div class="card warn full"><b>Conflict Warning</b><br>${tr('{a} overlaps with {b} on {d} {t}', { a: esc(a.name), b: esc(b.name), d: tr(a.day), t: t12(a.start) + '–' + t12(a.end) })}</div>`).join('')}
+        <div class="card"><h2>All classes</h2>${S.classes.length ? S.classes.map(classRow).join('') : empty('No classes yet. Add your first one below.')}</div>
+        <form class="card" data-act="addClass"><h2 style="width:100%">+ Add Class</h2>${classFields()}<button class="btn">Add Class</button></form>`
     };
   },
 
@@ -311,9 +354,9 @@ const views = {
             <button class="btn ghost" data-act="timerReset">Reset</button></div>
           <div class="chips" style="margin-top:10px">${[25, 50].map((p) => `<button class="chip ${timer.preset === p ? 'on' : ''}" data-act="timerPreset" data-id="${p}" aria-pressed="${timer.preset === p}">${p} / ${BREAK[p]} min</button>`).join('')}</div></div>
 
-        <div class="card"><div class="row"><h2 style="margin:0">Focus time</h2><b>${fmtMin(S.focus[today()] || 0)} today</b></div>
-          <div class="wk">${week.map((m, i) => `<div title="${m} min"><i style="height:${Math.max(3, m / peak * 56)}px"></i><span>${'MTWTFSS'[i]}</span></div>`).join('')}</div>
-          <p class="muted">${fmtMin(week.reduce((a, b) => a + b, 0))} this week</p></div>
+        <div class="card"><div class="row"><h2 style="margin:0">Focus time</h2><b>${fmtMin(S.focus[today()] || 0)} ${tr('today')}</b></div>
+          <div class="wk">${week.map((m, i) => `<div title="${m} min"><i style="height:${Math.max(3, m / peak * 56)}px"></i><span>${tr(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]).charAt(0)}</span></div>`).join('')}</div>
+          <p class="muted">${fmtMin(week.reduce((a, b) => a + b, 0))} ${tr('this week')}</p></div>
 
         <div class="card"><h2>Exams</h2>${exams.map(examRow).join('')}${exams.length ? '' : empty('No exams yet. Add one below.')}
           <form data-act="addExam">${field('Exam name', '<input name="name" maxlength="40" required>')}${field('Date', `<input name="date" type="date" min="${today()}" required>`)}<button class="btn">+ Add exam</button></form></div>
@@ -341,11 +384,11 @@ const views = {
           <div style="flex:1"><p class="muted">Remaining this week</p><p class="big ${remain < 0 ? 'over' : ''}">${money(remain)}</p>${remain < 0 ? '<p class="muted over">Over budget</p>' : ''}
           ${CATS.map((c, i) => `<div class="row" style="font-size:13px"><span><i class="dot" style="background:${colors[i]}"></i>${c}</span><b>${total ? Math.round(sums[i] / total * 100) : 0}%</b></div>`).join('')}</div></div>
         <div class="card"><label class="muted" for="allowance">Weekly allowance (₱)</label><br><input id="allowance" type="number" min="0" step="0.01" value="${S.allowance}" data-chg="allowance"></div>
-        <div class="card"><h2>Expenses this week</h2>${list.map((e) => `<div class="item"><span>${esc(e.label)}<br><span class="muted">${esc(e.cat)} · ${esc(e.date)}</span></span><b style="margin-left:auto;font-size:14px">-${money(e.amount)}</b>
+        <div class="card"><h2>Expenses this week</h2>${list.map((e) => `<div class="item"><span>${esc(e.label)}<br><span class="muted">${esc(tr(e.cat))} · ${esc(e.date)}</span></span><b style="margin-left:auto;font-size:14px">-${money(e.amount)}</b>
           <button class="x" style="margin-left:0" data-act="delExpense" data-id="${e.id}" aria-label="Delete ${esc(e.label)}">×</button></div>`).join('')}
           ${list.length ? '' : empty('No expenses yet this week. Log your first one below.')}
           <form data-act="addExpense">${field('What for?', '<input name="label" maxlength="60" required>')}${field('Amount (₱)', '<input name="amount" type="number" min="0.01" step="0.01" required>')}
-          ${field('Category', `<select name="cat">${CATS.map((c) => `<option>${c}</option>`).join('')}</select>`)}<button class="btn">+ Add Expense</button></form></div>
+          ${field('Category', `<select name="cat">${CATS.map((c) => `<option value="${c}">${c}</option>`).join('')}</select>`)}<button class="btn">+ Add Expense</button></form></div>
         <div class="card tint"><h2>Budget Splitter</h2><b>${esc(S.split.label)}</b>
           <div class="row" style="margin-top:8px;align-items:flex-end">${field('Total rent (₱)', `<input type="number" min="0" step="0.01" value="${S.split.rent}" data-chg="rent">`).replace('<label>', '<label style="flex:1;display:flex;flex-direction:column;gap:4px;font-size:12px">')}
           ${field('People', `<input type="number" min="1" step="1" value="${S.split.people}" data-chg="people">`).replace('<label>', '<label style="flex:1;display:flex;flex-direction:column;gap:4px;font-size:12px">')}</div>
@@ -374,7 +417,7 @@ const views = {
     const level = 1 + Math.floor(S.streak / 7);
     const left = S.allowance - spent();
     return {
-      title: S.fullName, sub: `BSIT Student · Level ${level} ${S.streak >= 7 ? 'Consistent' : 'Getting started'}`,
+      title: S.fullName, sub: `${S.role ? S.role + ' · ' : ''}${tr('Level')} ${level} ${tr(S.streak >= 7 ? 'Consistent' : 'Getting started')}`,
       html: `
         <div class="card"><h2>Weekly Summary</h2><div class="grid2">
           <div><p class="big">${occ().length}</p><p class="muted">Classes this week</p></div>
@@ -383,15 +426,15 @@ const views = {
           <div><p class="big">${S.streak} ${S.streak === 1 ? 'day' : 'days'}</p><p class="muted">Streak</p></div></div></div>
         <div class="card tint"><b>You’re doing great! Keep it up for finals week.</b></div>
         <div class="card"><h2>Mood Check</h2>${chips('mood', SETTINGS.mood)}</div>
-        <div class="card"><h2>Language <span class="muted">(translations coming soon)</span></h2>${chips('lang', SETTINGS.lang)}</div>
+        <div class="card"><h2>Language</h2>${chips('lang', SETTINGS.lang)}</div>
         <div class="card"><div class="item" style="border:0"><label><input type="checkbox" disabled> Offline Mode <span class="muted">(coming soon)</span></label></div>
           <div class="item"><label><input type="checkbox" data-act="flag" data-id="dark" ${S.dark ? 'checked' : ''}> Dark Mode</label></div></div>
         <form class="card" data-act="setProfile"><h2 style="width:100%">Your profile</h2>
-          ${field('Nickname', `<input name="name" maxlength="30" value="${esc(S.name)}" required>`)}${field('Full name', `<input name="fullName" maxlength="50" value="${esc(S.fullName)}" required>`)}
+          ${field('Nickname', `<input name="name" maxlength="30" value="${esc(S.name)}" required>`)}${field('Full name', `<input name="fullName" maxlength="50" value="${esc(S.fullName)}" required>`)}${field('Role (e.g. BSIT Student)', `<input name="role" maxlength="40" value="${esc(S.role || '')}">`)}
           <button class="btn ghost">Save</button></form>
         <div class="card"><h2>Account</h2><p class="muted" style="margin-bottom:10px">Signed in as ${esc((window.SchedioAuth && window.SchedioAuth.email) || '')}. Your plan syncs to your other devices.</p>
           <div class="chips"><button class="chip" data-signout>Sign out</button></div></div>
-        <div class="card"><h2>Your data</h2><p class="muted" style="margin-bottom:10px">Everything is stored only in this browser.</p>
+        <div class="card"><h2>Your data</h2><p class="muted" style="margin-bottom:10px">Your plan is saved on this device and synced to your account when you’re online.</p>
           <div class="chips"><button class="chip" data-act="exportData">Download backup</button><button class="chip" data-act="resetAll">Reset all data</button></div></div>`
     };
   }
@@ -407,7 +450,17 @@ const actions = {
     if (!d.start || !d.end || mins(d.end) <= mins(d.start)) return 'End time must be after the start time';
     S.classes.push({ id: uid(), name, days, start: d.start, end: d.end, room: clean(d.room, 20) });
   },
-  delClass: (id) => { S.classes = S.classes.filter((c) => c.id !== id); },
+  delClass: (id) => { S.classes = S.classes.filter((c) => c.id !== id); if (edit === id) edit = null; },
+  pickDay(id) { if (DAYS.includes(id)) selDay = id; },
+  editClass(id) { edit = id; },
+  saveClass(d) {
+    const c = S.classes.find((x) => x.id === edit), name = clean(d.name, 60), picked = d.days || [], days = DAYS.filter((x) => picked.includes(x));
+    if (!c) { edit = null; return; }
+    if (!name) return 'Give the class a name';
+    if (!days.length) return 'Pick at least one day';
+    if (!d.start || !d.end || mins(d.end) <= mins(d.start)) return 'End time must be after the start time';
+    Object.assign(c, { name, days, start: d.start, end: d.end, room: clean(d.room, 20) }); edit = null;
+  },
 
   addExam(d) {
     const name = clean(d.name, 40);
@@ -547,7 +600,7 @@ const actions = {
   delPlan: (id) => { S.plans = S.plans.filter((p) => p.id !== id); },
   setProfile(d) {
     const name = clean(d.name, 30), fullName = clean(d.fullName, 50); if (!name || !fullName) return 'Enter both names';
-    S.name = name; S.fullName = fullName;
+    S.name = name; S.fullName = fullName; S.role = clean(d.role, 40);
   },
   set(id, el) { const k = el.dataset.key; if (Object.hasOwn(SETTINGS, k) && SETTINGS[k].includes(id)) S[k] = id; }, // whitelist
   flag(id) { if (id === 'dark') S.dark = !S.dark; },
@@ -564,7 +617,7 @@ const changes = {   // inputs that save as soon as you edit them
   rent: (v) => { S.split.rent = Math.max(0, +v || 0); },
   people: (v) => { S.split.people = Math.max(1, Math.floor(+v) || 1); }
 };
-const MSG = { addClass: 'Class added', delClass: 'Class deleted', addExam: 'Exam added', delExam: 'Exam deleted', addTask: 'Task added', delTask: 'Task deleted',
+const MSG = { addClass: 'Class added', saveClass: 'Class updated', delClass: 'Class deleted', addExam: 'Exam added', delExam: 'Exam deleted', addTask: 'Task added', delTask: 'Task deleted',
   clearDone: 'Completed tasks cleared', addDeck: 'Subject added', saveDeck: 'Subject renamed', delDeck: 'Subject deleted', addCard: 'Card added', saveCard: 'Card updated', delCard: 'Card deleted', addExpense: 'Expense added', delExpense: 'Expense deleted', addHabit: 'Habit added',
   delHabit: 'Habit deleted', addPlan: 'Plan added', delPlan: 'Plan deleted', setProfile: 'Profile saved', resetAll: 'Data reset' };
 
@@ -573,6 +626,7 @@ let current = 'home', undoSnap, toastTimer;
 
 // Redraws the page. Text you were typing in other forms is kept; the form you just submitted is cleared.
 function render(submitted) {
+  if (S.lang !== getLang()) setLang(S.lang);   // the language lives in your account
   const skip = [].concat(submitted || []);   // forms whose typed text should NOT be carried over
   const drafts = {};
   document.querySelectorAll('#view form[data-act] [name]').forEach((el) => {
@@ -586,7 +640,7 @@ function render(submitted) {
     const d = drafts[el.form.dataset.act + '.' + el.name];
     if (d !== undefined && el.type !== 'checkbox') el.value = d;
   });
-  document.title = `${v.title} — Schedio`;
+  document.title = `${tr(v.title)} — Schedio`;
   document.documentElement.dataset.theme = S.dark ? 'dark' : 'light';
   document.querySelectorAll('.nav a').forEach((a) => {
     const on = a.dataset.view === current || (current === 'personal' && a.dataset.view === 'home' && !matchMedia('(min-width:900px)').matches);
@@ -594,6 +648,7 @@ function render(submitted) {
     on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   });
   if (v.after) v.after();
+  translateDom(document.body);
   paintTimer();
 }
 
@@ -612,11 +667,11 @@ const hideToast = () => $('#toast').classList.remove('show');
 function showToast(msg, undo, err = !undo) {
   const t = $('#toast');
   t.className = 'toast show' + (err ? ' err' : '');
-  t.innerHTML = `${esc(msg)}${undo ? ' <button data-undo>Undo</button>' : ''}`;
+  t.innerHTML = `${esc(tr(msg))}${undo ? ` <button data-undo>${esc(tr('Undo'))}</button>` : ''}`;
   clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 5000);
 }
 
-const SKIP = { editCard: ['saveCard'], editDeck: ['saveDeck'], cancelEdit: ['saveCard', 'saveDeck'], pickDeck: ['addCard', 'saveCard', 'saveDeck'] };
+const SKIP = { editCard: ['saveCard'], editDeck: ['saveDeck'], editClass: ['saveClass'], cancelEdit: ['saveCard', 'saveDeck', 'saveClass'], pickDeck: ['addCard', 'saveCard', 'saveDeck'] };
 function run(fn, name) {
   const before = JSON.stringify(S);
   const err = fn();
